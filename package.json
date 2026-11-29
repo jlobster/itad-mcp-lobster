@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js"
+    "check": "node --check src/index.js && node --check src/budget.js && node --check src/cache.js && node --check src/itad-client.js && node --check src/history-stats.js && node --check src/call-runner.js",
+    "test": "node --test test/"
   },
   "keywords": [
     "mcp",
