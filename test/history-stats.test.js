@@ -95,6 +95,15 @@ test("near_low within 10% of the two-year low; wait above it and above the typic
   assert.match(wait.reasons[0], /more than 10% above the two-year low \(10\.00 USD\)/);
 });
 
+test("full price with the last sale over two years ago is wait, not at_low", () => {
+  // Steam's full price is carried into the two-year window, so the two-year low equals it.
+  const log = [row("2023-01-01T00:00:00Z", 1000, 2000, 50), row("2023-01-10T00:00:00Z", 2000, 2000, 0)];
+  const stats = computeHistoryStats({ id: "g", country: "US", prices: pricesEntry([deal(2000, 2000, 0, STEAM, "2023-01-10T00:00:00Z")]), log, today: TODAY });
+  assert.equal(stats.low2y.price.amountInt, 2000);
+  assert.equal(stats.verdict, "wait");
+  assert.match(stats.reasons[0], /above the lowest ever \(10\.00 USD\)/);
+});
+
 test("a discount that only undoes a recent base-price raise is flagged", () => {
   const log = [
     row("2024-01-01T00:00:00Z", 2000, 2000, 0),

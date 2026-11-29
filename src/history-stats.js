@@ -125,8 +125,9 @@ function saleRuns(rows) {
  * @param {object | null} input.prices the games/prices/v3 entry for this id (current deals and ITAD's lows)
  * @param {Array} input.log the games/history/v2 response
  * @param {Date} [input.today]
+ * @param {boolean} [input.shopsFiltered] true when prices and log were limited to some shops
  */
-export function computeHistoryStats({ id, country, prices, log, today = new Date() }) {
+export function computeHistoryStats({ id, country, prices, log, today = new Date(), shopsFiltered = false }) {
   const notes = [];
   const allRows = normalizeRows(log, today);
 
@@ -182,7 +183,9 @@ export function computeHistoryStats({ id, country, prices, log, today = new Date
   }
   if (lowestRow && isInt(itadAll) && itadAll !== lowestRow.price) {
     notes.push(
-      `The log's lowest (${formatMinor(lowestRow.price, digits)}) differs from ITAD's all-time low (${formatMinor(itadAll, digits)}); the log may miss shops or regions ITAD counts.`
+      shopsFiltered
+        ? `The lowest in the selected shops (${formatMinor(lowestRow.price, digits)}) differs from ITAD's all-time low (${formatMinor(itadAll, digits)}), which may come from a shop outside the selection.`
+        : `The log's lowest (${formatMinor(lowestRow.price, digits)}) differs from ITAD's all-time low (${formatMinor(itadAll, digits)}); the log may miss shops or regions ITAD counts.`
     );
   }
 
@@ -312,25 +315,30 @@ export function computeHistoryStats({ id, country, prices, log, today = new Date
     reasons.push(`No shop ITAD tracks sells this game in ${country} right now.`);
   } else {
     const now = current.price.amountInt;
-    const yardstick = low2y ?? lowestEver;
+    // On sale: judge against the two-year low. At full price, judge against the lowest ever: a game
+    // whose last sale is over two years old carries its full price into the window, so its two-year
+    // low equals the full price and would read as "at the low".
+    const onSale = current.cut > 0;
+    const yardstick = onSale ? low2y ?? lowestEver : lowestEver ?? low2y;
+    const label = yardstick === lowestEver ? "lowest ever" : "two-year low";
     const within = (low, pct) => now * 100 <= low * (100 + pct);
     if (!yardstick) {
       verdict = "unknown";
       reasons.push("No price history to compare with.");
     } else if (within(yardstick.price.amountInt, AT_LOW_TOLERANCE_PCT) || (lowestEver && within(lowestEver.price.amountInt, AT_LOW_TOLERANCE_PCT))) {
       verdict = "at_low";
-      reasons.push(`${fmt(current.price)} at ${current.shop.name} is within ${AT_LOW_TOLERANCE_PCT}% of the two-year low (${fmt(yardstick.price)}).`);
+      reasons.push(`${fmt(current.price)} at ${current.shop.name} is within ${AT_LOW_TOLERANCE_PCT}% of the ${label} (${fmt(yardstick.price)}).`);
     } else if (within(yardstick.price.amountInt, NEAR_LOW_TOLERANCE_PCT) || (typicalSale && now <= typicalSale.price.amountInt)) {
       verdict = "near_low";
       reasons.push(
         within(yardstick.price.amountInt, NEAR_LOW_TOLERANCE_PCT)
-          ? `${fmt(current.price)} is within ${NEAR_LOW_TOLERANCE_PCT}% of the two-year low (${fmt(yardstick.price)}).`
-          : `${fmt(current.price)} is at or below the typical sale price (${fmt(typicalSale.price)}), though above the two-year low (${fmt(yardstick.price)}).`
+          ? `${fmt(current.price)} is within ${NEAR_LOW_TOLERANCE_PCT}% of the ${label} (${fmt(yardstick.price)}).`
+          : `${fmt(current.price)} is at or below the typical sale price (${fmt(typicalSale.price)}), though above the ${label} (${fmt(yardstick.price)}).`
       );
     } else {
       verdict = "wait";
       reasons.push(
-        `${fmt(current.price)} is more than ${NEAR_LOW_TOLERANCE_PCT}% above the two-year low (${fmt(yardstick.price)})${typicalSale ? ` and above the typical sale price (${fmt(typicalSale.price)})` : ""}.`
+        `${fmt(current.price)} is more than ${NEAR_LOW_TOLERANCE_PCT}% above the ${label} (${fmt(yardstick.price)})${typicalSale ? ` and above the typical sale price (${fmt(typicalSale.price)})` : ""}.`
       );
     }
     if (current.cut === 0) reasons.push("Not on sale at the moment.");

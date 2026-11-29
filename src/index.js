@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { CallBudget, DEFAULT_CALL_LIMIT } from "./budget.js";
 import { CACHE_DIR_ENV_NAME, ResponseCache, defaultCacheDir, jsonFileStore, ttlFor } from "./cache.js";
 import { createItadClient } from "./itad-client.js";
+import { createCallRunner, newCallContext } from "./call-runner.js";
 import { FULL_HISTORY_SINCE, computeHistoryStats, gameIdFromLookup } from "./history-stats.js";
 
 const PROJECT_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -48,6 +49,7 @@ const CACHE_DIR = defaultCacheDir();
 const responseCache = new ResponseCache({ dir: CACHE_DIR });
 const callBudget = new CallBudget({ limit: CALL_LIMIT, store: jsonFileStore(join(CACHE_DIR, "learned-limit.json")) });
 const itadClient = createItadClient({ budget: callBudget, timeoutMs: REQUEST_TIMEOUT_MS });
+const callRunner = createCallRunner({ cache: responseCache, client: itadClient, budget: callBudget });
 
 function isInternalEndpoint(endpoint) {
   return endpoint.path.startsWith("/internal/");
@@ -273,31 +275,6 @@ function getFirstEnv(names) {
   return null;
 }
 
-// Per-tool-call accounting, reported in the meta block.
-function newCallContext() {
-  return { itadCalls: 0, cacheHits: 0, cacheMisses: 0, cacheBypassed: 0, notCacheable: 0, oldestCachedAt: null };
-}
-
-function buildMeta(ctx) {
-  let cache = "none";
-  if (ctx.cacheHits && !ctx.cacheMisses && !ctx.cacheBypassed && !ctx.notCacheable) cache = "hit";
-  else if (ctx.cacheBypassed) cache = "bypassed";
-  else if (ctx.cacheMisses && !ctx.cacheHits) cache = "miss";
-  else if (ctx.cacheHits) cache = "partial";
-  else if (ctx.notCacheable) cache = "not_cacheable";
-  const meta = {
-    itadCalls: ctx.itadCalls,
-    cache,
-    cacheHits: ctx.cacheHits,
-    cacheMisses: ctx.cacheMisses + ctx.cacheBypassed,
-    budget: callBudget.status(),
-  };
-  if (ctx.oldestCachedAt !== null) {
-    meta.cachedAt = new Date(ctx.oldestCachedAt).toISOString();
-  }
-  return meta;
-}
-
 // The first content item is the ITAD response (or the helper's result) as JSON, unchanged from
 // earlier versions. The second carries the meta block: calls spent, cache use and the call budget.
 function createTextResponse(payload, ctx) {
@@ -309,7 +286,7 @@ function createTextResponse(payload, ctx) {
       },
       {
         type: "text",
-        text: JSON.stringify({ meta: buildMeta(ctx) }, null, 2),
+        text: JSON.stringify({ meta: callRunner.buildMeta(ctx) }, null, 2),
       },
     ],
   };
@@ -324,7 +301,7 @@ function createErrorResponse(error, ctx) {
     },
   ];
   if (ctx) {
-    content.push({ type: "text", text: JSON.stringify({ meta: buildMeta(ctx) }, null, 2) });
+    content.push({ type: "text", text: JSON.stringify({ meta: callRunner.buildMeta(ctx) }, null, 2) });
   }
 
   return {
@@ -724,42 +701,6 @@ function planEndpointCall(endpoint, { pathParams = {}, query = {}, headers = {},
   return { endpoint, path: finalPath, query: finalQuery, headers: finalHeaders, body, cacheKey };
 }
 
-function cachedValue(plan) {
-  return plan.cacheKey ? responseCache.get(plan.cacheKey, ttlFor(plan.endpoint.tool)) : null;
-}
-
-/** Runs a planned call through the cache and the budgeted client, updating ctx. */
-async function runPlannedCall(plan, ctx, { fresh = false } = {}) {
-  if (!plan.cacheKey) {
-    ctx.notCacheable += 1;
-  } else if (fresh) {
-    ctx.cacheBypassed += 1;
-  } else {
-    const hit = cachedValue(plan);
-    if (hit) {
-      ctx.cacheHits += 1;
-      ctx.oldestCachedAt = ctx.oldestCachedAt === null ? hit.storedAt : Math.min(ctx.oldestCachedAt, hit.storedAt);
-      return hit.value;
-    }
-    ctx.cacheMisses += 1;
-  }
-
-  const data = await itadClient.request(plan.path, {
-    method: plan.endpoint.method,
-    query: plan.query,
-    headers: plan.headers,
-    body: plan.body,
-    onSend: () => {
-      ctx.itadCalls += 1;
-    },
-  });
-
-  if (plan.cacheKey) {
-    responseCache.set(plan.cacheKey, plan.endpoint.tool, data);
-  }
-  return data;
-}
-
 for (const endpoint of ACTIVE_ENDPOINTS) {
   server.registerTool(
     endpoint.tool,
@@ -773,7 +714,7 @@ for (const endpoint of ACTIVE_ENDPOINTS) {
       const ctx = newCallContext();
       try {
         const plan = planEndpointCall(endpoint, input);
-        const data = await runPlannedCall(plan, ctx, { fresh: fresh === true });
+        const data = await callRunner.run(plan, ctx, { fresh: fresh === true });
         return createTextResponse(data, ctx);
       } catch (error) {
         return createErrorResponse(error, ctx);
@@ -808,27 +749,29 @@ async function runHistoryStats({ id, appid, country, shops, fresh }) {
       planEndpointCall(ENDPOINT_BY_TOOL.get("games_history_v2"), {
         query: { id: gameId, country: finalCountry, since: FULL_HISTORY_SINCE, ...(shopFilter ? { shops: shopFilter } : {}) },
       });
-    const misses = (plans) => plans.filter((plan) => useFresh || !cachedValue(plan)).length;
+    const misses = (plans) => plans.filter((plan) => useFresh || !callRunner.cachedValue(plan)).length;
 
-    // Check that the whole set of calls fits before spending any of them.
+    // Check that every call still needed fits in the budget before spending any of them. A fully
+    // cached run needs none, so it works even while the budget is used up.
     let gameId = hasId ? id.trim() : null;
-    let lookupPlan = null;
     if (!gameId) {
-      lookupPlan = planEndpointCall(ENDPOINT_BY_TOOL.get("games_lookup_v1"), { query: { appid: String(appid).trim() } });
-      const lookupMiss = cachedValue(lookupPlan) ? 0 : 1; // an ID lookup is stable: never bypassed
-      callBudget.ensureAvailable(lookupMiss + 2);
-      const lookup = await runPlannedCall(lookupPlan, ctx);
-      gameId = gameIdFromLookup(lookup, appid);
+      // An ID lookup is stable, so fresh never bypasses it.
+      const lookupPlan = planEndpointCall(ENDPOINT_BY_TOOL.get("games_lookup_v1"), { query: { appid: String(appid).trim() } });
+      if (!callRunner.cachedValue(lookupPlan)) {
+        // The id is unknown until the lookup answers, so assume prices and history are not cached either.
+        callBudget.ensureAvailable(3);
+      }
+      gameId = gameIdFromLookup(await callRunner.run(lookupPlan, ctx), appid);
     }
 
     const pricesPlan = pricesPlanFor(gameId);
     const historyPlan = historyPlanFor(gameId);
     callBudget.ensureAvailable(misses([pricesPlan, historyPlan]));
-    const prices = await runPlannedCall(pricesPlan, ctx, { fresh: useFresh });
-    const log = await runPlannedCall(historyPlan, ctx, { fresh: useFresh });
+    const prices = await callRunner.run(pricesPlan, ctx, { fresh: useFresh });
+    const log = await callRunner.run(historyPlan, ctx, { fresh: useFresh });
     const entry = Array.isArray(prices) ? prices.find((p) => p?.id === gameId) ?? null : null;
 
-    const stats = computeHistoryStats({ id: gameId, country: finalCountry, prices: entry, log, today: new Date() });
+    const stats = computeHistoryStats({ id: gameId, country: finalCountry, prices: entry, log, today: new Date(), shopsFiltered: Boolean(shopFilter) });
     if (shopFilter) stats.shops = shopFilter;
     return createTextResponse(stats, ctx);
   } catch (error) {

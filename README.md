@@ -220,7 +220,7 @@ ITAD counts every call your key makes, all endpoints together, per 5-minute wind
 
 - **Call budget.** The server counts its own calls in a rolling 5-minute window. It refuses a call locally, with `CALL_BUDGET_EXHAUSTED` and the seconds until a slot frees, rather than send one ITAD would reject.
   - The limit is 1000. Set `ITAD_CALL_BUDGET` to change it, for example to `120` if your ITAD account has no verified e-mail.
-  - If ITAD still answers 429, the server waits out its `Retry-After` before sending more. It also remembers how many calls it reached as the real limit for 30 days.
+  - If ITAD still answers 429, the server waits out its `Retry-After` before sending more. It also remembers how many calls it reached as the real limit for 30 days. To forget that limit sooner, delete `learned-limit.json` in the cache folder.
   - The count is per server process. Another program using the same key isn't counted.
 - **Cache.** Answers from read-only API-key tools are stored on disk, so repeat lookups cost nothing. Prices and deals are kept for 1 hour, history and lows for 24 hours, and game info and ID lookups for 7 days.
   - Account (OAuth) answers, writes and errors are never cached.

@@ -126,7 +126,7 @@ ITAD counts every call a key makes, across all endpoints, per 5-minute window. T
 - The limit is 1000 by default. To change it, set `ITAD_CALL_BUDGET` (for example `ITAD_CALL_BUDGET=120` for an account without a verified e-mail).
 - When ITAD answers 429 anyway, the server does two things:
   - It refuses every call until `Retry-After` passes.
-  - If the 429 came after at least 50 calls in the window, it records that count as the real limit. The recorded limit is saved in the cache folder (`learned-limit.json`) for 30 days. While it is saved, the lower of the configured and the learned limit applies.
+  - If the 429 came after at least 50 calls in the window, it records that count as the real limit. The recorded limit is saved in the cache folder (`learned-limit.json`) for 30 days. While it is saved, the lower of the configured and the learned limit applies. To forget a learned limit sooner, delete `learned-limit.json`. This matters when another program using the same key caused the 429.
 - The count covers this server process only. Another program using the same key spends the same ITAD allowance without the server seeing it, so a 429 can still happen. The 429 handling above then takes over.
 
 For a large job, such as pricing a 600-game waitlist:
@@ -197,8 +197,9 @@ It returns:
 - `atCurrentPrice`: how many of those sales reached the current price (within 3%), when the last one started, and the last time any shop was at or below it
 - `recentBaseRaise`: a raise of the base price in the last 120 days, on the shop with the best price. `discountFollowsRaise` is `true` when the current discount comes within 60 days of that raise and you still pay at least 90% of the old full price, so the discount only undoes the raise
 - `verdict` and `reasons`:
-  - `at_low`: within 1% of the two-year low or the lowest ever
-  - `near_low`: within 10% of the two-year low, or at or below the typical sale price
+  - The yardstick is the two-year low while the game is on sale. At full price, the yardstick is the lowest ever. A game whose last sale is more than two years old carries its full price into the window, so its two-year low equals that full price and would otherwise look like a low.
+  - `at_low`: within 1% of the yardstick or of the lowest ever
+  - `near_low`: within 10% of the yardstick, or at or below the typical sale price
   - `wait`: otherwise
   - `unknown`: no shop sells the game, or there is no history to compare with
 
@@ -343,7 +344,7 @@ Abridged answer for Portal 2 on 2026-11-29:
 {
   "verdict": "wait",
   "reasons": [
-    "9.99 USD is more than 10% above the two-year low (0.99 USD) and above the typical sale price (1.99 USD).",
+    "9.99 USD is more than 10% above the lowest ever (0.99 USD) and above the typical sale price (1.99 USD).",
     "Not on sale at the moment."
   ],
   "lowestEver": { "price": { "amount": "0.99", "amountInt": 99, "currency": "USD" }, "shop": { "id": 61, "name": "Steam" }, "date": "2019-06-26", "cut": 90 },

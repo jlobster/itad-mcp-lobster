@@ -38,6 +38,7 @@ This MCP server wraps the entire IsThereAnyDeal (ITAD) REST API as MCP tools, on
 | `src/budget.js` | `CallBudget`: rolling 300 s call count, local refusal, 429 learning |
 | `src/cache.js` | `ResponseCache`: on-disk JSON cache in the user cache folder, TTLs per tool |
 | `src/itad-client.js` | `createItadClient()`: the HTTP transport (fetch, plus raw `node:http(s)` for GET with a body), budgeted |
+| `src/call-runner.js` | `createCallRunner()`: serves a planned call from the cache or sends it, and builds the meta block |
 | `src/history-stats.js` | `computeHistoryStats()`: pure history interpretation for `history_stats` |
 | `test/` | `node --test` unit tests and the recorded Portal 2 fixtures |
 
@@ -47,7 +48,7 @@ Keep logic that needs tests out of `src/index.js`, because tests cannot import i
 
 ```
 MCP Client → tool call → planEndpointCall() [ensureRequiredValues, defaults, applyAuth, cache key]
-           → runPlannedCall() → cache hit? return : itadClient.request() [budget check + count] → ITAD REST API
+           → callRunner.run() → cache hit? return : itadClient.request() [budget check + count] → ITAD REST API
 ```
 
 1. **Tool registration** — The `ENDPOINTS` array drives everything. Tools are registered with `server.registerTool()`, including MCP annotations from `buildToolAnnotations()` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and write/destructive tools get a safety note in their description. Each entry has `{ tool, method, path, summary, auth }`. `ACTIVE_ENDPOINTS` filters out `/internal/*` paths unless `ITAD_ENABLE_INTERNAL_TOOLS` is set, and a `for` loop at the bottom registers those tools using `buildToolInputSchema()` and `buildToolDescription()`.
@@ -60,13 +61,13 @@ MCP Client → tool call → planEndpointCall() [ensureRequiredValues, defaults,
 
 5. **Call budget** — Before each send, `CallBudget.ensureAvailable()` refuses locally (`CALL_BUDGET_EXHAUSTED`) when the rolling 300 s window is full; every sent call is then recorded, whatever ITAD answers. On a 429 the error includes ITAD's `Retry-After`, the budget blocks all calls until it passes, and a 429 after at least 50 calls records that count as the learned limit (`learned-limit.json` in the cache folder, 30 days). Both send paths go through this. A helper that needs several calls checks the whole set first.
 
-6. **Cache** — `planEndpointCall()` builds a cache key (tool, path, normalized query, body; never headers or credentials) only for read-only, non-OAuth calls with no caller headers; `runPlannedCall()` serves hits, stores successful answers, and honors `fresh`. TTLs are per tool in `src/cache.js` (`TTL_MS`). Any cache failure is a miss. Every result carries a second content item with the meta block (`buildMeta()`).
+6. **Cache** — `planEndpointCall()` builds a cache key (tool, path, normalized query, body; never headers or credentials) only for read-only, non-OAuth calls with no caller headers; `callRunner.run()` (`src/call-runner.js`) serves hits, stores successful answers, and honors `fresh`. TTLs are per tool in `src/cache.js` (`TTL_MS`). Any cache failure is a miss. Every result carries a second content item with the meta block (`callRunner.buildMeta()`).
 
 7. **MCP Resources** — Two resources are registered for agent discoverability:
    - `itad://guide/calling` — Markdown human-readable calling guide
    - `itad://endpoints/index.json` — Machine-readable metadata for every registered tool (helpers marked `helper: true`)
 
-8. **Helper tools** — `HELPER_TOOLS` in `src/index.js` holds their descriptions and annotations; `history_stats` uses `planEndpointCall()`/`runPlannedCall()` so it shares the cache and budget with the API tools, and `computeHistoryStats()` does the math in integer minor units. Helpers are the documented exception to "one tool per API operation" (README Design Principles); add one only when it saves the agent real work or calls.
+8. **Helper tools** — `HELPER_TOOLS` in `src/index.js` holds their descriptions and annotations; `history_stats` uses `planEndpointCall()` and `callRunner.run()`, so it shares the cache and budget with the API tools, and `computeHistoryStats()` does the math in integer minor units. Helpers are the documented exception to "one tool per API operation" (README Design Principles); add one only when it saves the agent real work or calls.
 
 ### Auth types
 
