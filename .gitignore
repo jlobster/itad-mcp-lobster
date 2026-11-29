@@ -33,3 +33,10 @@ CLAUDE.local.md
 .claude/
 WorkingDir/
 skill-observations/
+
+# Skillshare (project config and synced skill copies stay local)
+.skillshare/
+.agents/skills/.skillshare-manifest.json
+.agents/skills/design-taste-frontend/
+.agents/skills/reverse-engineer-anything/
+.agents/skills/skillshare/
