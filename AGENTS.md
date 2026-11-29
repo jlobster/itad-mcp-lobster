@@ -74,6 +74,8 @@ No other registration code is needed — the loop handles the rest. If the tool 
 
 The calling-guide resource and the server version (`package.json`) are computed at runtime.
 
+Planned, not started: MCP Skills extension support (see README "Roadmap"). It needs the v2 SDK (`@modelcontextprotocol/server`); don't add skills on SDK 1.x, and wait until the extension leaves Beta unless the user asks.
+
 When syncing with a newer ITAD spec, diff `dist/openapi.json` from <https://github.com/isthereanydeal/api> against `ENDPOINTS` (method, path, `operationId` = tool name with `-` → `_`, security, required params), and read its `CHANGELOG.md`.
 
 ### Special cases

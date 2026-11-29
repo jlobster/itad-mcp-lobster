@@ -28,6 +28,7 @@ Each tool validates required parameters automatically for its corresponding endp
 
 - **[Full tool list](./docs/CALLING_GUIDE.md#6-full-tool-list-with-required-parameters)**: all 65 tools with method, path, auth and required parameters
 - [docs/CALLING_GUIDE.md](./docs/CALLING_GUIDE.md): full calling documentation (auth, safety annotations, response format, examples, common errors)
+- [Roadmap](#roadmap): planned work, including MCP Skills extension support
 
 The server also exposes two MCP Resources so agents that can't read repository files still have access to calling information:
 
@@ -210,3 +211,27 @@ ITAD_ENABLE_INTERNAL_TOOLS=true
 ## Tool List
 
 The server defines 65 tools, one per ITAD API operation: 57 are registered by default and the 8 internal tools are opt-in (see [Internal endpoints](#internal-endpoints-opt-in)). The full list, with method, path, auth and required parameters for each tool, is in [docs/CALLING_GUIDE.md](./docs/CALLING_GUIDE.md#6-full-tool-list-with-required-parameters). A running server also lists every registered tool in the `itad://endpoints/index.json` resource.
+
+## Roadmap
+
+### MCP Skills extension (planned, waiting on Beta)
+
+The [MCP Skills extension](https://github.com/modelcontextprotocol/ext-skills) (`io.modelcontextprotocol/skills`) lets a server ship [Agent Skills](https://agentskills.io/specification): `SKILL.md` folders served as `skill://` resources, listed with `skills/list` and loaded on demand with user consent. The extension is at the **Beta** stage and may still make breaking changes, so this server will adopt it once it stabilizes.
+
+What adopting it involves:
+
+1. **SDK migration.** The extension needs MCP protocol revision `2026-07-28` or later and ships only in the v2 TypeScript SDK (`@modelcontextprotocol/server` 2.4.0+, subpath `ext/skills`). This server is on `@modelcontextprotocol/sdk` 1.x, so the server moves to v2 first, including a check on how older clients behave.
+2. **Skills.** Split the calling guide into task-sized skills under `skills/`, for example:
+   - `itad-price-lookup`: resolve a game ID, then current prices, historical low and the `country` default
+   - `itad-waitlist-collection`: OAuth setup and confirming destructive waitlist and collection writes with the user
+   - `itad-api-errors`: rate limits (`Retry-After`), common 400 errors and the `games_info_v2` single-ID rule
+3. **Compatibility.** Keep the `itad://guide/calling` resource for clients without skills support.
+
+## Sources
+
+Repositories this project is built on or borrowed from:
+
+- [IsThereAnyDeal/API](https://github.com/IsThereAnyDeal/API): the official OpenAPI spec and changelog. Every tool definition, required parameter and auth type was synced against `dist/openapi.json` (v2.11.0): the new giveaways endpoints, the `ITAD-API-Key` header, and the lookup and deals auth changes.
+- [modelcontextprotocol/ext-skills](https://github.com/modelcontextprotocol/ext-skills): the MCP Skills extension spec, the source for the [Roadmap](#roadmap) plan above.
+- [brandikun/itad-mcp](https://github.com/brandikun/itad-mcp): a general reference. It was compared against this server when deciding which features to add. It also owns the npm name `itad-mcp`, which is why this package is named `itad-mcp-lobster`.
+- [motdotla/dotenv](https://github.com/motdotla/dotenv): used for validation. Its changelog confirmed that dotenv 17 logs to stdout and dotenv 18 logs to stderr, which is the basis for the `quiet: true` setting that keeps the MCP stdio stream clean.
